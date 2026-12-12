@@ -385,3 +385,11 @@ for _hero, _arch in HERO_ARCHETYPE.items():
     HERO_GPM_MEAN[_hero], HERO_XPM_MEAN[_hero] = OVERRIDES.get(_hero, (_gpm, _xpm))
 
 ALL_HEROES: list[str] = sorted(HERO_ARCHETYPE)
+
+HERO_BASE_PICK_WEIGHT: dict[str, float] = {
+    hero: max(
+        0.5,
+        min(1.5, 1.0 + 4.0 * HERO_WINRATE_BONUS.get(hero, 0.0)),
+    )
+    for hero in ALL_HEROES
+}

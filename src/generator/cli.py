@@ -4,16 +4,18 @@ import logging
 import random
 import signal
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from generator.config import Settings, get_settings
 from generator.generation.anomaly import AnomalyPolicy
 from generator.generation.match_generator import MatchGenerator
 from generator.generation.metrics import DotaProfile
 from generator.generation.population import make_heroes, make_players
+from generator.generation.seasonality import HeroPatch, activity_factor, make_patch
 from generator.logging_setup import setup_logging
 from generator.retry import RetryError, RetryPolicy
 from generator.storage import ClickHouseSink, LogSink, Sink
+from generator.generation.defaults import HERO_BASE_PICK_WEIGHT
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +61,19 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
             cfg.dry_run,
         )
         while not stop.is_set():
+            count = max(1, int(cfg.batch_size * activity_factor(datetime.now(UTC))))
             now = datetime.now(UTC)
+            patch = make_patch( year=now.year,
+                month=now.month,
+                heroes=heroes,
+                seed=cfg.seed,
+                major=(now.month == 1)
+            )
+)
+            weights = [base_pick_weight.get(hero.hero_name, 1.0) * patch.hero_changes.get(hero.hero_name, HeroPatch()).pick_weight for hero in heroes]
             batch = [
-                generator.generate(rng.choice(players), rng.choice(heroes), now)
-                for _ in range(cfg.batch_size)
+                generator.generate(rng.choice(players), rng.choice(heroes), datetime.now(UTC) + timedelta(seconds=rng.randint(-30, 30)))
+                for _ in range(count)
             ]
             sink.write_facts(batch)
             logger.info(
