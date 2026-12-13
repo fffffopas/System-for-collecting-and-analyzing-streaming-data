@@ -11,7 +11,7 @@ from dataclasses import dataclass
 class HeroPatch:
     pick_weight: float = 1.0
     winrate_delta: float = 0.0
-    duration_delta: float = 0.0 
+    #duration_delta: float = 0.0 
 
 @dataclass(frozen=True, slots=True)
 class Patch:
@@ -41,7 +41,7 @@ def make_patch(
 
     changes = {
         hero.hero_name: HeroPatch(
-            pick_weight_multiplier=rng.uniform(
+            pick_weight=rng.uniform(
                 1.0 - pick_change, 1.0 + pick_change
             ),
             winrate_delta=rng.uniform(

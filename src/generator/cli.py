@@ -69,10 +69,14 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
                 seed=cfg.seed,
                 major=(now.month == 1)
             )
-)
-            weights = [base_pick_weight.get(hero.hero_name, 1.0) * patch.hero_changes.get(hero.hero_name, HeroPatch()).pick_weight for hero in heroes]
+
+            weights = [
+                HERO_BASE_PICK_WEIGHT.get(hero.hero_name, 1.0)
+                * patch.hero_changes[hero.hero_name].pick_weight
+                for hero in heroes
+            ]
             batch = [
-                generator.generate(rng.choice(players), rng.choice(heroes), datetime.now(UTC) + timedelta(seconds=rng.randint(-30, 30)))
+                generator.generate(rng.choice(players), rng.choices(heroes, weights=weights, k=1)[0], datetime.now(UTC) + timedelta(seconds=rng.randint(-30, 30)))
                 for _ in range(count)
             ]
             sink.write_facts(batch)
