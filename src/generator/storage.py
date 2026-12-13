@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+import generator.generation.defaults as defaults
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
-from generator.models import Hero, Player, TableFacts
+from generator.models import Hero, Player, TableFacts, LatestPatchState
 from generator.retry import RetryPolicy
 
 if TYPE_CHECKING:
@@ -65,6 +66,17 @@ CREATE TABLE IF NOT EXISTS match_facts (
 ) ENGINE = MergeTree
 PARTITION BY toYYYYMM(event_time)
 ORDER BY (event_time, player_id, match_id)
+"""
+
+DDL_LATEST_PATCH_STATE = """
+CREATE TABLE IF NOT EXISTS hero_pick_weights
+(
+    hero_name String,
+    pick_weight Float64,
+    updated_at DateTime64(3, 'UTC') DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(updated_at)
+ORDER BY hero_name
 """
 
 HERO_COLUMNS = ("hero_id", "hero_name")
@@ -138,6 +150,14 @@ def fact_to_row(fact: TableFacts) -> tuple:
         int(fact.entered_low_priority),
     )
 
+def hero_weight_to_row(hero_name: str, pick_weight: float) -> tuple:
+    return (hero_name, pick_weight)
+
+def latest_patch_state_to_rows(latest_patch_state: LatestPatchState) -> list[tuple]:
+    return [
+        hero_weight_to_row(hero_name, pick_weight)
+        for hero_name, pick_weight in latest_patch_state.pick_weights_heroes.items()
+    ]
 
 class Sink(Protocol):
     """Интерфейс приёмника данных (ClickHouse, dry-run, тестовая заглушка)."""
@@ -167,7 +187,13 @@ class LogSink:
 
     def next_match_id(self) -> int:
         return 1
+    
+    def load_hero_weights(self) -> dict[str, float]:
+        return defaults.HERO_BASE_PICK_WEIGHT.copy()
 
+    def save_hero_weights(self, weights: dict[str, float]) -> None:
+        logger.debug("dry-run: сохранение весов героев: %s", weights)
+    
     def write_facts(self, facts: Sequence[TableFacts]) -> None:
         logger.debug("dry-run: пример строки: %s", facts[0] if facts else None)
 
@@ -202,7 +228,7 @@ class ClickHouseSink:
         return self._retry.execute(lambda: self._client.execute(query, params))
 
     def setup(self, heroes: Sequence[Hero], players: Sequence[Player]) -> None:
-        for ddl in (DDL_HEROES, DDL_PLAYERS, DDL_MATCH_FACTS):
+        for ddl in (DDL_HEROES, DDL_PLAYERS, DDL_MATCH_FACTS, DDL_LATEST_PATCH_STATE):
             self._execute(ddl)
         self._insert("heroes", HERO_COLUMNS, [hero_to_row(h) for h in heroes])
         self._insert("players", PLAYER_COLUMNS, [player_to_row(p) for p in players])
@@ -216,6 +242,25 @@ class ClickHouseSink:
         """Продолжаем нумерацию с места остановки, чтобы match_id не повторялись."""
         rows = self._execute("SELECT max(match_id) FROM match_facts")
         return int(rows[0][0]) + 1
+
+    def load_hero_weights(self) -> dict[str, float]:
+        rows = self._execute(
+        "SELECT hero_name, pick_weight "
+        "FROM hero_pick_weights FINAL"
+        )
+        return {hero_name: weight for hero_name, weight in rows}
+
+    def save_hero_weights(self, weights: dict[str, float]) -> None:
+        rows = [
+            hero_weight_to_row(hero_name, pick_weight)
+            for hero_name, pick_weight in weights.items()
+        ]
+        if rows:
+            self._insert(
+            "hero_pick_weights",
+            ("hero_name", "pick_weight"),
+            rows,
+        )
 
     def write_facts(self, facts: Sequence[TableFacts]) -> None:
         if facts:

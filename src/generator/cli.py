@@ -11,7 +11,7 @@ from generator.generation.anomaly import AnomalyPolicy
 from generator.generation.match_generator import MatchGenerator
 from generator.generation.metrics import DotaProfile
 from generator.generation.population import make_heroes, make_players
-from generator.generation.seasonality import HeroPatch, activity_factor, make_patch
+from generator.generation.seasonality import activity_factor, make_patch
 from generator.logging_setup import setup_logging
 from generator.retry import RetryError, RetryPolicy
 from generator.storage import ClickHouseSink, LogSink, Sink
@@ -53,6 +53,10 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
         generator = MatchGenerator(
             profile, policy, rng, start_match_id=sink.next_match_id()
         )
+
+        latest_heroes_weights = sink.load_hero_weights()
+        if not latest_heroes_weights:
+                latest_heroes_weights = HERO_BASE_PICK_WEIGHT.copy()
         logger.info(
             "Старт: batch_size=%d, interval=%.1fs, seed=%d, dry_run=%s",
             cfg.batch_size,
@@ -70,18 +74,22 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
                 major=(now.month == 1)
             )
 
-            weights = [
-                HERO_BASE_PICK_WEIGHT.get(hero.hero_name, 1.0)
+            
+            latest_heroes_weights = {
+                hero.hero_name: latest_heroes_weights.get(hero.hero_name, HERO_BASE_PICK_WEIGHT.get(hero.hero_name, 1.0))
                 * patch.hero_changes[hero.hero_name].pick_weight
                 for hero in heroes
-            ]
+            }
+            weights = [latest_heroes_weights[hero.hero_name] for hero in heroes]
+            
             batch = [
                 generator.generate(rng.choice(players), rng.choices(heroes, weights=weights, k=1)[0], datetime.now(UTC) + timedelta(seconds=rng.randint(-30, 30)))
                 for _ in range(count)
             ]
             sink.write_facts(batch)
+            sink.save_hero_weights(latest_heroes_weights)
             logger.info(
-                "Записан батч: %d матчей (match_id %d..%d)",
+                "Записан батч: %d матчей (match_id %d..%d), обновлена последняя версия весов",
                 len(batch),
                 batch[0].match_id,
                 batch[-1].match_id,

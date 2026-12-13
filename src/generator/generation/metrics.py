@@ -10,7 +10,7 @@ from generator.generation.anomaly import AnomalyKind  # указал корре�
 from generator.models import Hero, Player
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class DotaProfile:
     """Статическая конфигурация предметной области Dota 2.
 
