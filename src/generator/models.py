@@ -20,7 +20,7 @@ class Hero:
 
 @dataclass(slots=True)
 class ClockState:
-    wall_time: datetime
+    #wall_time: datetime
     simulated_time: datetime
 
 @dataclass(slots=True)

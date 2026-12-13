@@ -6,8 +6,9 @@ import logging
 import generator.generation.defaults as defaults
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
+from datetime import UTC, datetime
 
-from generator.models import Hero, Player, TableFacts, LatestPatchState
+from generator.models import Hero, Player, TableFacts, LatestPatchState, ClockState
 from generator.retry import RetryPolicy
 
 if TYPE_CHECKING:
@@ -79,6 +80,16 @@ ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY hero_name
 """
 
+DDL_CLOCK_STATE = """
+CREATE TABLE IF NOT EXISTS clock_state
+(   
+    simulated_time DateTime('UTC'),
+    saved_at DateTime64(3, 'UTC') DEFAULT now64(3)
+)
+ENGINE = MergeTree
+ORDER BY saved_at
+"""
+
 HERO_COLUMNS = ("hero_id", "hero_name")
 PLAYER_COLUMNS = (
     "player_id",
@@ -108,6 +119,10 @@ FACT_COLUMNS = (
     "report_received",
     "commend_received",
     "entered_low_priority",
+)
+
+CLOCK_COLUMNS = (
+    "simulated_time",
 )
 
 
@@ -159,6 +174,9 @@ def latest_patch_state_to_rows(latest_patch_state: LatestPatchState) -> list[tup
         for hero_name, pick_weight in latest_patch_state.pick_weights_heroes.items()
     ]
 
+def clock_to_row(state: ClockState) -> tuple:
+    return (state.simulated_time,)
+
 class Sink(Protocol):
     """Интерфейс приёмника данных (ClickHouse, dry-run, тестовая заглушка)."""
 
@@ -193,6 +211,9 @@ class LogSink:
 
     def save_hero_weights(self, weights: dict[str, float]) -> None:
         logger.debug("dry-run: сохранение весов героев: %s", weights)
+
+    def save_time(self, time: datetime) -> None:
+        logger.debug(f"dry-run: cохранено время последнего обновления: {time}")
     
     def write_facts(self, facts: Sequence[TableFacts]) -> None:
         logger.debug("dry-run: пример строки: %s", facts[0] if facts else None)
@@ -228,7 +249,7 @@ class ClickHouseSink:
         return self._retry.execute(lambda: self._client.execute(query, params))
 
     def setup(self, heroes: Sequence[Hero], players: Sequence[Player]) -> None:
-        for ddl in (DDL_HEROES, DDL_PLAYERS, DDL_MATCH_FACTS, DDL_LATEST_PATCH_STATE):
+        for ddl in (DDL_HEROES, DDL_PLAYERS, DDL_MATCH_FACTS, DDL_LATEST_PATCH_STATE, DDL_CLOCK_STATE):
             self._execute(ddl)
         self._insert("heroes", HERO_COLUMNS, [hero_to_row(h) for h in heroes])
         self._insert("players", PLAYER_COLUMNS, [player_to_row(p) for p in players])
@@ -260,6 +281,24 @@ class ClickHouseSink:
             "hero_pick_weights",
             ("hero_name", "pick_weight"),
             rows,
+        )
+
+    def load_time(self) -> ClockState | None:
+        rows = self._execute(
+            "SELECT simulated_time "
+            "FROM clock_state "
+            "ORDER BY saved_at DESC "
+            "LIMIT 1"
+        )
+        if not rows:
+            return None
+        return ClockState(simulated_time=rows[0][0])
+
+    def save_time(self, state: ClockState) -> None:
+        self._insert(
+            "clock_state",
+            CLOCK_COLUMNS,
+            [clock_to_row(state)],
         )
 
     def write_facts(self, facts: Sequence[TableFacts]) -> None:

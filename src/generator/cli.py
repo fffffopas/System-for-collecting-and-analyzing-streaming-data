@@ -6,6 +6,7 @@ import signal
 import threading
 from datetime import UTC, datetime, timedelta
 
+from generator.models import ClockState
 from generator.config import Settings, get_settings
 from generator.generation.anomaly import AnomalyPolicy
 from generator.generation.match_generator import MatchGenerator
@@ -57,6 +58,10 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
         latest_heroes_weights = sink.load_hero_weights()
         if not latest_heroes_weights:
                 latest_heroes_weights = HERO_BASE_PICK_WEIGHT.copy()
+
+        clock_state = sink.load_time()
+        now = clock_state.simulated_time if clock_state else datetime.now(UTC)
+
         logger.info(
             "Старт: batch_size=%d, interval=%.1fs, seed=%d, dry_run=%s",
             cfg.batch_size,
@@ -65,8 +70,8 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
             cfg.dry_run,
         )
         while not stop.is_set():
-            count = max(1, int(cfg.batch_size * activity_factor(datetime.now(UTC))))
-            now = datetime.now(UTC)
+            count = max(1, int(cfg.batch_size * activity_factor(now)))
+            now += timedelta(days=rng.uniform(1/16, 3/16))
             patch = make_patch( year=now.year,
                 month=now.month,
                 heroes=heroes,
@@ -83,11 +88,12 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
             weights = [latest_heroes_weights[hero.hero_name] for hero in heroes]
             
             batch = [
-                generator.generate(rng.choice(players), rng.choices(heroes, weights=weights, k=1)[0], datetime.now(UTC) + timedelta(seconds=rng.randint(-30, 30)))
+                generator.generate(rng.choice(players), rng.choices(heroes, weights=weights, k=1)[0], now + timedelta(seconds=rng.randint(-30, 30)))
                 for _ in range(count)
             ]
             sink.write_facts(batch)
             sink.save_hero_weights(latest_heroes_weights)
+            sink.save_time(ClockState(simulated_time=now))
             logger.info(
                 "Записан батч: %d матчей (match_id %d..%d), обновлена последняя версия весов",
                 len(batch),
