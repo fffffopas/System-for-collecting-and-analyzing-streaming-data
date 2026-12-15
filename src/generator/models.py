@@ -17,15 +17,18 @@ class Hero:
     hero_id: int
     hero_name: str
 
+
 @dataclass(slots=True)
 class ClockState:
-    #wall_time: datetime
+    # wall_time: datetime
     simulated_time: datetime
+
 
 @dataclass(slots=True)
 class LatestPatchState:
     pick_weights_heroes: dict[str, float]
     probabilities_delta_heroes: dict[str, float]
+
 
 @dataclass(frozen=True, slots=True)
 class TableFacts:

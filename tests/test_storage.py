@@ -141,6 +141,6 @@ def test_log_sink_is_noop():
     sink.write_facts([make_fact()])
     sink.close(
         ClockState(simulated_time=NOW),
-            {},
-            {},
-            )
+        {},
+        {},
+    )

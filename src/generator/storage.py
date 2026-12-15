@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-import generator.generation.defaults as defaults
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
-from datetime import UTC, datetime
 
-from generator.models import Hero, Player, TableFacts, LatestPatchState, ClockState
+from generator.generation import defaults
+from generator.models import ClockState, Hero, LatestPatchState, Player, TableFacts
 from generator.retry import RetryPolicy
 
 if TYPE_CHECKING:
@@ -122,13 +121,9 @@ FACT_COLUMNS = (
     "entered_low_priority",
 )
 
-PATCH_COLUMNS = (
-    "hero_name", "pick_weight", "delta_probability"
-)
+PATCH_COLUMNS = ("hero_name", "pick_weight", "delta_probability")
 
-CLOCK_COLUMNS = (
-    "simulated_time",
-)
+CLOCK_COLUMNS = ("simulated_time",)
 
 
 def hero_to_row(hero: Hero) -> tuple:
@@ -170,17 +165,27 @@ def fact_to_row(fact: TableFacts) -> tuple:
         int(fact.entered_low_priority),
     )
 
-def hero_weight_prob_del_to_row(hero_name: str, pick_weight: float, win_delta: float) -> tuple:
+
+def hero_weight_prob_del_to_row(
+    hero_name: str, pick_weight: float, win_delta: float
+) -> tuple:
     return (hero_name, pick_weight, win_delta)
+
 
 def latest_patch_state_to_rows(latest_patch_state: LatestPatchState) -> list[tuple]:
     return [
-        hero_weight_prob_del_to_row(hero_name, pick_weight, latest_patch_state.probabilities_delta_heroes.get(hero_name, 0.0))
+        hero_weight_prob_del_to_row(
+            hero_name,
+            pick_weight,
+            latest_patch_state.probabilities_delta_heroes.get(hero_name, 0.0),
+        )
         for hero_name, pick_weight in latest_patch_state.pick_weights_heroes.items()
     ]
 
+
 def clock_to_row(state: ClockState) -> tuple:
     return (state.simulated_time,)
+
 
 class Sink(Protocol):
     """Интерфейс приёмника данных (ClickHouse, dry-run, тестовая заглушка)."""
@@ -194,7 +199,9 @@ class Sink(Protocol):
     def load_hero_weights_prob_delta(self) -> tuple[dict[str, float], dict[str, float]]:
         """Загрузить веса героев и дельты вероятностей."""
 
-    def save_hero_weights_delta_prob(self, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
+    def save_hero_weights_delta_prob(
+        self, weights: dict[str, float], delta_probabilities: dict[str, float]
+    ) -> None:
         """Сохранить веса героев и дельты вероятностей."""
 
     def load_time(self) -> ClockState | None:
@@ -222,11 +229,16 @@ class LogSink:
 
     def next_match_id(self) -> int:
         return 1
-    
-    def load_hero_weights_prob_delta(self) -> tuple[dict[str, float], dict[str, float]]:
-        return (defaults.HERO_BASE_PICK_WEIGHT.copy(), defaults.HERO_BASE_DELTA_PROBABILITY.copy())
 
-    def save_hero_weights_delta_prob(self, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
+    def load_hero_weights_prob_delta(self) -> tuple[dict[str, float], dict[str, float]]:
+        return (
+            defaults.HERO_BASE_PICK_WEIGHT.copy(),
+            defaults.HERO_BASE_DELTA_PROBABILITY.copy(),
+        )
+
+    def save_hero_weights_delta_prob(
+        self, weights: dict[str, float], delta_probabilities: dict[str, float]
+    ) -> None:
         logger.debug("dry-run: сохранение весов героев: %s", weights)
         logger.debug("dry-run: сохранение вероятностей.delta: %s", delta_probabilities)
 
@@ -235,12 +247,19 @@ class LogSink:
         return None
 
     def save_time(self, state: ClockState) -> None:
-        logger.debug(f"dry-run: cохранено время последнего обновления: {state.simulated_time}")
+        logger.debug(
+            f"dry-run: cохранено время последнего обновления: {state.simulated_time}"
+        )
 
     def write_facts(self, facts: Sequence[TableFacts]) -> None:
         logger.debug("dry-run: пример строки: %s", facts[0] if facts else None)
 
-    def close(self, state: ClockState, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
+    def close(
+        self,
+        state: ClockState,
+        weights: dict[str, float],
+        delta_probabilities: dict[str, float],
+    ) -> None:
         pass
 
 
@@ -271,7 +290,13 @@ class ClickHouseSink:
         return self._retry.execute(lambda: self._client.execute(query, params))
 
     def setup(self, heroes: Sequence[Hero], players: Sequence[Player]) -> None:
-        for ddl in (DDL_HEROES, DDL_PLAYERS, DDL_MATCH_FACTS, DDL_LATEST_PATCH_STATE, DDL_CLOCK_STATE):
+        for ddl in (
+            DDL_HEROES,
+            DDL_PLAYERS,
+            DDL_MATCH_FACTS,
+            DDL_LATEST_PATCH_STATE,
+            DDL_CLOCK_STATE,
+        ):
             self._execute(ddl)
         self._insert("heroes", HERO_COLUMNS, [hero_to_row(h) for h in heroes])
         self._insert("players", PLAYER_COLUMNS, [player_to_row(p) for p in players])
@@ -288,8 +313,7 @@ class ClickHouseSink:
 
     def load_hero_weights_prob_delta(self) -> tuple[dict[str, float], dict[str, float]]:
         rows = self._execute(
-        "SELECT hero_name, pick_weight, delta_probability "
-        "FROM hero_changes FINAL"
+            "SELECT hero_name, pick_weight, delta_probability FROM hero_changes FINAL"
         )
 
         pick_weights = {hero_name: weight for hero_name, weight, _ in rows}
@@ -297,24 +321,25 @@ class ClickHouseSink:
 
         return (pick_weights, delta_probabilities)
 
-    def save_hero_weights_delta_prob(self, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
+    def save_hero_weights_delta_prob(
+        self, weights: dict[str, float], delta_probabilities: dict[str, float]
+    ) -> None:
         rows = [
-            hero_weight_prob_del_to_row(hero_name, pick_weight, delta_probabilities.get(hero_name, 0.0))
+            hero_weight_prob_del_to_row(
+                hero_name, pick_weight, delta_probabilities.get(hero_name, 0.0)
+            )
             for hero_name, pick_weight in weights.items()
         ]
         if rows:
             self._insert(
-            "hero_changes",
-            PATCH_COLUMNS,
-            rows,
-        )
+                "hero_changes",
+                PATCH_COLUMNS,
+                rows,
+            )
 
     def load_time(self) -> ClockState | None:
         rows = self._execute(
-            "SELECT simulated_time "
-            "FROM clock_state "
-            "ORDER BY saved_at DESC "
-            "LIMIT 1"
+            "SELECT simulated_time FROM clock_state ORDER BY saved_at DESC LIMIT 1"
         )
         if not rows:
             return None
@@ -335,7 +360,12 @@ class ClickHouseSink:
         query = f"INSERT INTO {table} ({', '.join(columns)}) VALUES"
         self._execute(query, rows)
 
-    def close(self, state: ClockState, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
+    def close(
+        self,
+        state: ClockState,
+        weights: dict[str, float],
+        delta_probabilities: dict[str, float],
+    ) -> None:
         self.save_time(state)
         self.save_hero_weights_delta_prob(weights, delta_probabilities)
         self._client.disconnect()

@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
 from generator.models import Hero
 
-from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class HeroPatch:
     pick_weight: float = 1.0
     winrate_delta: float = 0.0
-    #duration_delta: float = 0.0 
+    # duration_delta: float = 0.0
+
 
 @dataclass(frozen=True, slots=True)
 class Patch:
@@ -19,12 +21,14 @@ class Patch:
     starts_at: datetime
     hero_changes: dict[str, HeroPatch]
 
+
 def activity_factor(at: datetime) -> float:
     hour = at.hour + at.minute / 60 + at.second / 3600
-    evening_peak = math.exp(-((hour - 21) / 4) ** 2)
+    evening_peak = math.exp(-(((hour - 21) / 4) ** 2))
 
     weekday_factor = 1.2 if at.weekday() >= 5 else 1.0
     return (0.5 + 0.8 * evening_peak) * weekday_factor
+
 
 def make_patch(
     year: int,
@@ -41,12 +45,8 @@ def make_patch(
 
     changes = {
         hero.hero_name: HeroPatch(
-            pick_weight=rng.uniform(
-                1.0 - pick_change, 1.0 + pick_change
-            ),
-            winrate_delta=rng.uniform(
-                -winrate_change, winrate_change
-            ),
+            pick_weight=rng.uniform(1.0 - pick_change, 1.0 + pick_change),
+            winrate_delta=rng.uniform(-winrate_change, winrate_change),
         )
         for hero in heroes
     }
