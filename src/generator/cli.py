@@ -116,7 +116,7 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
             )
             stop.wait(cfg.interval_seconds)
     finally:
-        sink.close()
+        sink.close(ClockState(simulated_time=now), profile.hero_pick_weights, profile.hero_winrate_bonus)
 
 
 def main() -> int:

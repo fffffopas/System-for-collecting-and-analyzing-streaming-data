@@ -197,6 +197,9 @@ class Sink(Protocol):
     def save_hero_weights_delta_prob(self, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
         """Сохранить веса героев и дельты вероятностей."""
 
+    def load_time(self) -> ClockState | None:
+        """Загрузить время последнего обновления."""
+
     def save_time(self, state: ClockState) -> None:
         """Сохранить время последнего обновления."""
 
@@ -227,13 +230,17 @@ class LogSink:
         logger.debug("dry-run: сохранение весов героев: %s", weights)
         logger.debug("dry-run: сохранение вероятностей.delta: %s", delta_probabilities)
 
+    def load_time(self) -> ClockState | None:
+        logger.debug("dry-run: загрузка времени последнего обновления")
+        return None
+
     def save_time(self, state: ClockState) -> None:
         logger.debug(f"dry-run: cохранено время последнего обновления: {state.simulated_time}")
 
     def write_facts(self, facts: Sequence[TableFacts]) -> None:
         logger.debug("dry-run: пример строки: %s", facts[0] if facts else None)
 
-    def close(self) -> None:
+    def close(self, state: ClockState, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
         pass
 
 
@@ -328,5 +335,7 @@ class ClickHouseSink:
         query = f"INSERT INTO {table} ({', '.join(columns)}) VALUES"
         self._execute(query, rows)
 
-    def close(self) -> None:
+    def close(self, state: ClockState, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
+        self.save_time(state)
+        self.save_hero_weights_delta_prob(weights, delta_probabilities)
         self._client.disconnect()
