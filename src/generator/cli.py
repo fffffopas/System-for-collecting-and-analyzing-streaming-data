@@ -47,6 +47,10 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
 
     heroes = make_heroes()
     players = make_players(cfg.players_count, profile, rng)
+
+    now = datetime.now(UTC)
+    latest_heroes_weights, latest_delta_probabilities = profile.hero_pick_weights, profile.hero_winrate_bonus
+
     sink = sink or build_sink(settings, build_retry(settings))
 
     try:
@@ -105,8 +109,8 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
             ]
 
             sink.write_facts(batch)
-            sink.save_hero_weights_delta_prob(profile.hero_pick_weights, profile.hero_winrate_bonus)
-            sink.save_time(ClockState(simulated_time=now))
+            #sink.save_hero_weights_delta_prob(profile.hero_pick_weights, profile.hero_winrate_bonus)
+            #sink.save_time(ClockState(simulated_time=now))
 
             logger.info(
                 "Записан батч: %d матчей (match_id %d..%d), обновлена последняя версия весов",

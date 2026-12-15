@@ -11,6 +11,9 @@ class RecordingSink:
         self.batches = []
         self.heroes = []
         self.players = []
+        self.saved_weights = None
+        self.saved_delta_probabilities = None
+        self.saved_time = None
         self.closed = False
 
     def setup(self, heroes, players):
@@ -19,11 +22,29 @@ class RecordingSink:
     def next_match_id(self):
         return self.start_id
 
+    def load_hero_weights_prob_delta(self):
+        # Пустые словари позволят cli.py подставить defaults.
+        return {}, {}
+
+    def load_time(self):
+        return None
+
     def write_facts(self, facts):
         self.batches.append(list(facts))
         self.stop.set()  # одного батча достаточно
 
-    def close(self):
+    def save_hero_weights_delta_prob(self, weights, delta_probabilities):
+        self.saved_weights = dict(weights)
+        self.saved_delta_probabilities = dict(delta_probabilities)
+
+    def save_time(self, state):
+        self.saved_time = state
+
+    def close(self, state, weights, delta_probabilities):
+        # Соответствует текущему вызову close(...) в cli.py.
+        self.saved_time = state
+        self.saved_weights = dict(weights)
+        self.saved_delta_probabilities = dict(delta_probabilities)
         self.closed = True
 
 

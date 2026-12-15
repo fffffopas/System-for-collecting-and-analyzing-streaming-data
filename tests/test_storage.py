@@ -87,7 +87,7 @@ def test_setup_creates_tables_and_inserts_dimensions():
     sink.setup([Hero(1, "Axe")], players)
 
     queries = [q for q, _ in client.calls]
-    assert sum(q.startswith("CREATE TABLE") for q in queries) == 3
+    assert sum(q.startswith("CREATE TABLE") for q in queries) == 5
     assert any(q.startswith("INSERT INTO heroes") for q in queries)
     assert any(q.startswith("INSERT INTO players") for q in queries)
 
