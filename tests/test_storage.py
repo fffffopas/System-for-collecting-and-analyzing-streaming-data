@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from generator.models import Hero, Player, TableFacts
+from generator.models import ClockState, Hero, Player, TableFacts
 from generator.retry import RetryError, RetryPolicy
 from generator.storage import (
     DDL_MATCH_FACTS,
@@ -126,7 +126,11 @@ def test_gives_up_after_max_attempts():
 
 def test_close_disconnects():
     client = FakeClient()
-    make_sink(client).close()
+    make_sink(client).close(
+        ClockState(simulated_time=NOW),
+        {},
+        {},
+    )
     assert client.disconnected
 
 
@@ -135,4 +139,8 @@ def test_log_sink_is_noop():
     sink.setup([], [])
     assert sink.next_match_id() == 1
     sink.write_facts([make_fact()])
-    sink.close()
+    sink.close(
+        ClockState(simulated_time=NOW),
+            {},
+            {},
+            )

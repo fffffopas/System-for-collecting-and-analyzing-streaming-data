@@ -59,7 +59,9 @@ def make_settings(**overrides):
     return Settings(generator=generator, clickhouse=ClickHouseSettings(_env_file=None))
 
 
-def test_run_writes_one_batch_and_closes_sink():
+def test_run_writes_one_batch_and_closes_sink(monkeypatch):
+    monkeypatch.setattr("generator.cli.activity_factor", lambda now: 1.0)
+
     stop = threading.Event()
     sink = RecordingSink(stop)
     run(make_settings(), stop, sink)
