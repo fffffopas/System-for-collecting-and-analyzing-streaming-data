@@ -18,6 +18,18 @@ class Hero:
     hero_name: str
 
 
+@dataclass(slots=True)
+class ClockState:
+    # wall_time: datetime
+    simulated_time: datetime
+
+
+@dataclass(slots=True)
+class LatestPatchState:
+    pick_weights_heroes: dict[str, float]
+    probabilities_delta_heroes: dict[str, float]
+
+
 @dataclass(frozen=True, slots=True)
 class TableFacts:
     match_id: int
