@@ -23,7 +23,7 @@ class DotaProfile:
     )
     hero_role_weights: dict[str, tuple[float, ...]] = field(
         default_factory=lambda: dict(defaults.HERO_ROLE_WEIGHTS)
-    )
+    )  
     hero_gpm_mean: dict[str, float] = field(
         default_factory=lambda: dict(defaults.HERO_GPM_MEAN)
     )
@@ -44,6 +44,9 @@ class DotaProfile:
     )
     hero_winrate_bonus: dict[str, float] = field(
         default_factory=lambda: dict(defaults.HERO_WINRATE_BONUS)
+    )
+    hero_pick_weights: dict[str, float] = field(
+        default_factory=lambda: dict(defaults.HERO_BASE_PICK_WEIGHT)
     )
 
     # === Длительность матча ===

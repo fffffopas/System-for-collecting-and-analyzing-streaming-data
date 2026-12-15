@@ -16,7 +16,7 @@ from generator.generation.seasonality import activity_factor, make_patch
 from generator.logging_setup import setup_logging
 from generator.retry import RetryError, RetryPolicy
 from generator.storage import ClickHouseSink, LogSink, Sink
-from generator.generation.defaults import HERO_BASE_PICK_WEIGHT
+from generator.generation.defaults import HERO_BASE_PICK_WEIGHT, HERO_WINRATE_BONUS
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +55,15 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
             profile, policy, rng, start_match_id=sink.next_match_id()
         )
 
-        latest_heroes_weights = sink.load_hero_weights()
+        latest_heroes_weights, latest_delta_probabilities = sink.load_hero_weights_prob_delta()
         if not latest_heroes_weights:
-                latest_heroes_weights = HERO_BASE_PICK_WEIGHT.copy()
+            latest_heroes_weights = HERO_BASE_PICK_WEIGHT.copy()
+
+        if not latest_delta_probabilities:
+            latest_delta_probabilities = HERO_WINRATE_BONUS.copy()
+
+        profile.hero_pick_weights = latest_heroes_weights
+        profile.hero_winrate_bonus = latest_delta_probabilities
 
         clock_state = sink.load_time()
         now = clock_state.simulated_time if clock_state else datetime.now(UTC)
@@ -79,21 +85,29 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
                 major=(now.month == 1)
             )
 
-            
-            latest_heroes_weights = {
-                hero.hero_name: latest_heroes_weights.get(hero.hero_name, HERO_BASE_PICK_WEIGHT.get(hero.hero_name, 1.0))
-                * patch.hero_changes[hero.hero_name].pick_weight
-                for hero in heroes
+            profile.hero_pick_weights = {
+                hero.hero_name: profile.hero_pick_weights.get(hero.hero_name, HERO_BASE_PICK_WEIGHT.get(hero.hero_name, 1.0))
+                                * patch.hero_changes[hero.hero_name].pick_weight
+                                for hero in heroes
             }
-            weights = [latest_heroes_weights[hero.hero_name] for hero in heroes]
+
+            profile.hero_winrate_bonus = {
+                 hero.hero_name: profile.hero_winrate_bonus.get(hero.hero_name, 0.0) +
+                                 + patch.hero_changes[hero.hero_name].winrate_delta 
+                                for hero in heroes
+            }
+
+            weights = [profile.hero_pick_weights[hero.hero_name] for hero in heroes]
             
             batch = [
                 generator.generate(rng.choice(players), rng.choices(heroes, weights=weights, k=1)[0], now + timedelta(seconds=rng.randint(-30, 30)))
                 for _ in range(count)
             ]
+
             sink.write_facts(batch)
-            sink.save_hero_weights(latest_heroes_weights)
+            sink.save_hero_weights_delta_prob(profile.hero_pick_weights, profile.hero_winrate_bonus)
             sink.save_time(ClockState(simulated_time=now))
+
             logger.info(
                 "Записан батч: %d матчей (match_id %d..%d), обновлена последняя версия весов",
                 len(batch),

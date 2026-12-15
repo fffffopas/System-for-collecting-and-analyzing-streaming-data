@@ -70,10 +70,11 @@ ORDER BY (event_time, player_id, match_id)
 """
 
 DDL_LATEST_PATCH_STATE = """
-CREATE TABLE IF NOT EXISTS hero_pick_weights
+CREATE TABLE IF NOT EXISTS hero_changes
 (
     hero_name String,
     pick_weight Float64,
+    delta_probability Float64,
     updated_at DateTime64(3, 'UTC') DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(updated_at)
@@ -121,6 +122,10 @@ FACT_COLUMNS = (
     "entered_low_priority",
 )
 
+PATCH_COLUMNS = (
+    "hero_name", "pick_weight", "delta_probability"
+)
+
 CLOCK_COLUMNS = (
     "simulated_time",
 )
@@ -165,12 +170,12 @@ def fact_to_row(fact: TableFacts) -> tuple:
         int(fact.entered_low_priority),
     )
 
-def hero_weight_to_row(hero_name: str, pick_weight: float) -> tuple:
-    return (hero_name, pick_weight)
+def hero_weight_prob_del_to_row(hero_name: str, pick_weight: float, win_delta: float) -> tuple:
+    return (hero_name, pick_weight, win_delta)
 
 def latest_patch_state_to_rows(latest_patch_state: LatestPatchState) -> list[tuple]:
     return [
-        hero_weight_to_row(hero_name, pick_weight)
+        hero_weight_prob_del_to_row(hero_name, pick_weight, latest_patch_state.probabilities_delta_heroes.get(hero_name, 0.0))
         for hero_name, pick_weight in latest_patch_state.pick_weights_heroes.items()
     ]
 
@@ -185,6 +190,15 @@ class Sink(Protocol):
 
     def next_match_id(self) -> int:
         """С какого match_id продолжать нумерацию."""
+
+    def load_hero_weights_prob_delta(self) -> tuple[dict[str, float], dict[str, float]]:
+        """Загрузить веса героев и дельты вероятностей."""
+
+    def save_hero_weights_delta_prob(self, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
+        """Сохранить веса героев и дельты вероятностей."""
+
+    def save_time(self, state: ClockState) -> None:
+        """Сохранить время последнего обновления."""
 
     def write_facts(self, facts: Sequence[TableFacts]) -> None:
         """Записать батч фактов."""
@@ -206,15 +220,16 @@ class LogSink:
     def next_match_id(self) -> int:
         return 1
     
-    def load_hero_weights(self) -> dict[str, float]:
-        return defaults.HERO_BASE_PICK_WEIGHT.copy()
+    def load_hero_weights_prob_delta(self) -> tuple[dict[str, float], dict[str, float]]:
+        return (defaults.HERO_BASE_PICK_WEIGHT.copy(), defaults.HERO_BASE_DELTA_PROBABILITY.copy())
 
-    def save_hero_weights(self, weights: dict[str, float]) -> None:
+    def save_hero_weights_delta_prob(self, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
         logger.debug("dry-run: сохранение весов героев: %s", weights)
+        logger.debug("dry-run: сохранение вероятностей.delta: %s", delta_probabilities)
 
-    def save_time(self, time: datetime) -> None:
-        logger.debug(f"dry-run: cохранено время последнего обновления: {time}")
-    
+    def save_time(self, state: ClockState) -> None:
+        logger.debug(f"dry-run: cохранено время последнего обновления: {state.simulated_time}")
+
     def write_facts(self, facts: Sequence[TableFacts]) -> None:
         logger.debug("dry-run: пример строки: %s", facts[0] if facts else None)
 
@@ -264,22 +279,26 @@ class ClickHouseSink:
         rows = self._execute("SELECT max(match_id) FROM match_facts")
         return int(rows[0][0]) + 1
 
-    def load_hero_weights(self) -> dict[str, float]:
+    def load_hero_weights_prob_delta(self) -> tuple[dict[str, float], dict[str, float]]:
         rows = self._execute(
-        "SELECT hero_name, pick_weight "
-        "FROM hero_pick_weights FINAL"
+        "SELECT hero_name, pick_weight, delta_probability "
+        "FROM hero_changes FINAL"
         )
-        return {hero_name: weight for hero_name, weight in rows}
 
-    def save_hero_weights(self, weights: dict[str, float]) -> None:
+        pick_weights = {hero_name: weight for hero_name, weight, _ in rows}
+        delta_probabilities = {hero_name: delta for hero_name, _, delta in rows}
+
+        return (pick_weights, delta_probabilities)
+
+    def save_hero_weights_delta_prob(self, weights: dict[str, float], delta_probabilities: dict[str, float]) -> None:
         rows = [
-            hero_weight_to_row(hero_name, pick_weight)
+            hero_weight_prob_del_to_row(hero_name, pick_weight, delta_probabilities.get(hero_name, 0.0))
             for hero_name, pick_weight in weights.items()
         ]
         if rows:
             self._insert(
-            "hero_pick_weights",
-            ("hero_name", "pick_weight"),
+            "hero_changes",
+            PATCH_COLUMNS,
             rows,
         )
 
