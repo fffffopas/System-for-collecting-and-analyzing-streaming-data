@@ -4,14 +4,17 @@ import logging
 import random
 import signal
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from generator.config import Settings, get_settings
 from generator.generation.anomaly import AnomalyPolicy
+from generator.generation.defaults import HERO_BASE_PICK_WEIGHT, HERO_WINRATE_BONUS
 from generator.generation.match_generator import MatchGenerator
 from generator.generation.metrics import DotaProfile
 from generator.generation.population import make_heroes, make_players
+from generator.generation.seasonality import activity_factor, make_patch
 from generator.logging_setup import setup_logging
+from generator.models import ClockState
 from generator.retry import RetryError, RetryPolicy
 from generator.storage import ClickHouseSink, LogSink, Sink
 
@@ -44,6 +47,13 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
 
     heroes = make_heroes()
     players = make_players(cfg.players_count, profile, rng)
+
+    now = datetime.now(UTC)
+    latest_heroes_weights, latest_delta_probabilities = (
+        profile.hero_pick_weights,
+        profile.hero_winrate_bonus,
+    )
+
     sink = sink or build_sink(settings, build_retry(settings))
 
     try:
@@ -51,6 +61,22 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
         generator = MatchGenerator(
             profile, policy, rng, start_match_id=sink.next_match_id()
         )
+
+        latest_heroes_weights, latest_delta_probabilities = (
+            sink.load_hero_weights_prob_delta()
+        )
+        if not latest_heroes_weights:
+            latest_heroes_weights = HERO_BASE_PICK_WEIGHT.copy()
+
+        if not latest_delta_probabilities:
+            latest_delta_probabilities = HERO_WINRATE_BONUS.copy()
+
+        profile.hero_pick_weights = latest_heroes_weights
+        profile.hero_winrate_bonus = latest_delta_probabilities
+
+        clock_state = sink.load_time()
+        now = clock_state.simulated_time if clock_state else datetime.now(UTC)
+
         logger.info(
             "Старт: batch_size=%d, interval=%.1fs, seed=%d, dry_run=%s",
             cfg.batch_size,
@@ -59,21 +85,58 @@ def run(settings: Settings, stop: threading.Event, sink: Sink | None = None) -> 
             cfg.dry_run,
         )
         while not stop.is_set():
-            now = datetime.now(UTC)
+            count = max(1, int(cfg.batch_size * activity_factor(now)))
+            now += timedelta(days=rng.uniform(1 / 16, 3 / 16))
+            patch = make_patch(
+                year=now.year,
+                month=now.month,
+                heroes=heroes,
+                seed=cfg.seed,
+                major=(now.month == 1),
+            )
+
+            profile.hero_pick_weights = {
+                hero.hero_name: profile.hero_pick_weights.get(
+                    hero.hero_name, HERO_BASE_PICK_WEIGHT.get(hero.hero_name, 1.0)
+                )
+                * patch.hero_changes[hero.hero_name].pick_weight
+                for hero in heroes
+            }
+
+            profile.hero_winrate_bonus = {
+                hero.hero_name: profile.hero_winrate_bonus.get(hero.hero_name, 0.0)
+                + +patch.hero_changes[hero.hero_name].winrate_delta
+                for hero in heroes
+            }
+
+            weights = [profile.hero_pick_weights[hero.hero_name] for hero in heroes]
+
             batch = [
-                generator.generate(rng.choice(players), rng.choice(heroes), now)
-                for _ in range(cfg.batch_size)
+                generator.generate(
+                    rng.choice(players),
+                    rng.choices(heroes, weights=weights, k=1)[0],
+                    now + timedelta(seconds=rng.randint(-30, 30)),
+                )
+                for _ in range(count)
             ]
+
             sink.write_facts(batch)
+            # sink.save_hero_weights_delta_prob(profile.hero_pick_weights, profile.hero_winrate_bonus)
+            # sink.save_time(ClockState(simulated_time=now))
+
             logger.info(
-                "Записан батч: %d матчей (match_id %d..%d)",
+                "Записан батч: %d матчей (match_id %d..%d), обновлена последняя версия весов",
                 len(batch),
                 batch[0].match_id,
                 batch[-1].match_id,
             )
             stop.wait(cfg.interval_seconds)
     finally:
-        sink.close()
+        sink.close(
+            ClockState(simulated_time=now),
+            profile.hero_pick_weights,
+            profile.hero_winrate_bonus,
+        )
 
 
 def main() -> int:

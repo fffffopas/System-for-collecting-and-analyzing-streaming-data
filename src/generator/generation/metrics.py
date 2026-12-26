@@ -10,7 +10,7 @@ from generator.generation.anomaly import AnomalyKind  # указал корре�
 from generator.models import Hero, Player
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class DotaProfile:
     """Статическая конфигурация предметной области Dota 2.
 
@@ -44,6 +44,9 @@ class DotaProfile:
     )
     hero_winrate_bonus: dict[str, float] = field(
         default_factory=lambda: dict(defaults.HERO_WINRATE_BONUS)
+    )
+    hero_pick_weights: dict[str, float] = field(
+        default_factory=lambda: dict(defaults.HERO_BASE_PICK_WEIGHT)
     )
 
     # === Длительность матча ===
